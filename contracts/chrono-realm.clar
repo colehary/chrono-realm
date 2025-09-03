@@ -89,3 +89,99 @@
     realm-access: (list 10 uint)
   }
 )
+
+;; Virtual Realms
+(define-map chrono-realms
+  { realm-id: uint }
+  {
+    name: (string-ascii 50),
+    description: (string-ascii 200),
+    entry-requirement: uint,
+    active-players: uint,
+    total-rewards: uint
+  }
+)
+
+;; Competitive Leaderboard
+(define-map player-leaderboard
+  { player: principal }
+  {
+    score: uint,
+    games-played: uint,
+    total-rewards: uint,
+    avatar-id: uint,
+    rank: uint,
+    achievements: (list 20 (string-ascii 50))
+  }
+)
+
+;; VALIDATION FUNCTIONS
+
+(define-private (is-valid-name (name (string-ascii 50)))
+  (and (>= (len name) u1) (<= (len name) u50) (not (is-eq name "")))
+)
+
+(define-private (is-valid-description (description (string-ascii 200)))
+  (and (>= (len description) u1) (<= (len description) u200) (not (is-eq description "")))
+)
+
+(define-private (is-valid-rarity (rarity (string-ascii 20)))
+  (or (is-eq rarity "common") (is-eq rarity "uncommon") (is-eq rarity "rare") 
+      (is-eq rarity "epic") (is-eq rarity "legendary"))
+)
+
+(define-private (is-valid-power-level (power uint))
+  (and (>= power u1) (<= power u1000))
+)
+
+(define-private (is-valid-attributes (attributes (list 10 (string-ascii 20))))
+  (and (>= (len attributes) u1) (<= (len attributes) u10))
+)
+
+(define-private (is-valid-realm-access (realms (list 10 uint)))
+  (and (>= (len realms) u1) (<= (len realms) u10)
+       (fold check-realm-exists realms true))
+)
+
+(define-private (check-realm-exists (realm-id uint) (valid bool))
+  (and valid (is-some (get-realm-details realm-id)))
+)
+
+;; READ-ONLY FUNCTIONS
+
+(define-read-only (is-protocol-admin (user principal))
+  (default-to false (map-get? protocol-admins user))
+)
+
+(define-read-only (get-realm-details (realm-id uint))
+  (map-get? chrono-realms { realm-id: realm-id })
+)
+
+(define-read-only (get-avatar-details (avatar-id uint))
+  (map-get? avatar-registry { avatar-id: avatar-id })
+)
+
+(define-read-only (get-artifact-details (token-id uint))
+  (map-get? artifact-metadata { token-id: token-id })
+)
+
+(define-read-only (get-player-stats (player principal))
+  (map-get? player-leaderboard { player: player })
+)
+
+(define-read-only (get-next-level-requirement (avatar-id uint))
+  (match (get-avatar-details avatar-id)
+    metadata (ok (calculate-level-up-experience (get level metadata)))
+    ERR-AVATAR-NOT-FOUND
+  )
+)
+
+(define-read-only (can-receive-experience (avatar-id uint) (experience-amount uint))
+  (match (get-avatar-details avatar-id)
+    metadata (ok (and (< (get level metadata) MAX-LEVEL)
+                     (validate-experience-gain (get experience metadata) 
+                                              experience-amount 
+                                              (get level metadata))))
+    ERR-AVATAR-NOT-FOUND
+  )
+)
