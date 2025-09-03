@@ -287,3 +287,121 @@
     (ok avatar-id)
   )
 )
+
+(define-public (update-avatar-experience (avatar-id uint) (experience-gained uint))
+  (let (
+      (current-metadata (unwrap! (get-avatar-details avatar-id) ERR-AVATAR-NOT-FOUND))
+      (current-level (get level current-metadata))
+      (current-experience (get experience current-metadata))
+    )
+    (asserts! (is-protocol-admin tx-sender) ERR-NOT-AUTHORIZED)
+    (asserts! (> experience-gained u0) ERR-INVALID-INPUT)
+    (asserts! (< current-level MAX-LEVEL) ERR-MAX-LEVEL-REACHED)
+    (asserts! (validate-experience-gain current-experience experience-gained current-level) 
+              ERR-INVALID-EXPERIENCE)
+
+    (let (
+        (new-experience (+ current-experience experience-gained))
+        (should-level-up (can-level-up current-experience experience-gained current-level))
+        (new-level (if should-level-up (+ current-level u1) current-level))
+      )
+      (map-set avatar-registry { avatar-id: avatar-id }
+        (merge current-metadata {
+          experience: new-experience,
+          level: new-level
+        })
+      )
+      (ok should-level-up)
+    )
+  )
+)
+
+;; REALM MANAGEMENT
+
+(define-public (create-chrono-realm
+    (name (string-ascii 50))
+    (description (string-ascii 200))
+    (entry-requirement uint)
+  )
+  (let ((realm-id (+ (var-get total-realms) u1)))
+    (asserts! (is-protocol-admin tx-sender) ERR-NOT-AUTHORIZED)
+    (asserts! (is-valid-name name) ERR-INVALID-NAME)
+    (asserts! (is-valid-description description) ERR-INVALID-DESCRIPTION)
+    (asserts! (>= entry-requirement u0) ERR-INVALID-INPUT)
+
+    (map-set chrono-realms { realm-id: realm-id } {
+      name: name,
+      description: description,
+      entry-requirement: entry-requirement,
+      active-players: u0,
+      total-rewards: u0
+    })
+
+    (var-set total-realms realm-id)
+    (ok realm-id)
+  )
+)
+
+;; LEADERBOARD & SCORING
+
+(define-public (update-player-score (player principal) (new-score uint))
+  (let ((current-stats (unwrap! (map-get? player-leaderboard { player: player }) 
+                               ERR-PLAYER-NOT-FOUND)))
+    (asserts! (is-protocol-admin tx-sender) ERR-NOT-AUTHORIZED)
+    (asserts! (and (>= new-score u0) (<= new-score u10000)) ERR-INVALID-SCORE)
+
+    (map-set player-leaderboard { player: player }
+      (merge current-stats {
+        score: new-score,
+        games-played: (+ (get games-played current-stats) u1)
+      })
+    )
+    (ok true)
+  )
+)
+
+(define-public (distribute-rewards)
+  (begin
+    (asserts! (is-protocol-admin tx-sender) ERR-NOT-AUTHORIZED)
+    ;; Implementation for reward distribution logic
+    (ok true)
+  )
+)
+
+;; HELPER FUNCTIONS
+
+(define-private (calculate-level-up-experience (current-level uint))
+  (* BASE-EXPERIENCE-REQUIRED current-level)
+)
+
+(define-private (validate-experience-gain 
+    (current-experience uint)
+    (gained-experience uint)
+    (current-level uint)
+  )
+  (let (
+      (max-allowed-gain (calculate-level-up-experience current-level))
+      (new-total-experience (+ current-experience gained-experience))
+    )
+    (and (<= gained-experience max-allowed-gain)
+         (<= new-total-experience (* MAX-EXPERIENCE-PER-LEVEL current-level)))
+  )
+)
+
+(define-private (can-level-up
+    (current-experience uint)
+    (gained-experience uint)
+    (current-level uint)
+  )
+  (let (
+      (new-total-experience (+ current-experience gained-experience))
+      (required-experience (calculate-level-up-experience current-level))
+    )
+    (>= new-total-experience required-experience)
+  )
+)
+
+;; INITIALIZATION
+
+;; Initialize the contract deployer as the first protocol administrator
+(map-set protocol-admins tx-sender true)
